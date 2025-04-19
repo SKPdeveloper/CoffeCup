@@ -1,0 +1,1745 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CoffeeCup - Мережа кав'ярень</title>
+    <link rel="stylesheet" href="styles.css">
+    <!-- Підключаємо Leaflet для карти -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.3/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.3/dist/leaflet.js"></script>
+</head>
+<body>
+    <div id="app">
+        <header>
+            <div class="logo">
+                <h1>CoffeeCup</h1>
+            </div>
+            <nav>
+                <ul id="nav-menu">
+                    <li><a href="#" data-page="home">Головна</a></li>
+                    <li><a href="#" data-page="products">Каталог</a></li>
+                    <li><a href="#" data-page="map">Карта кав'ярень</a></li>
+                    <li id="orders-menu-item" style="display: none;"><a href="#" data-page="orders">Мої замовлення</a></li>
+                    <li id="admin-menu-item" style="display: none;"><a href="#" data-page="admin">Адмін-панель</a></li>
+                    <li id="manager-menu-item" style="display: none;"><a href="#" data-page="manager">Панель менеджера</a></li>
+                </ul>
+            </nav>
+            <div class="auth-buttons">
+                <button id="login-button">Увійти</button>
+                <button id="register-button">Зареєструватися</button>
+                <div id="user-info" style="display: none;">
+                    <span id="username-display"></span>
+                    <button id="logout-button">Вийти</button>
+                </div>
+            </div>
+        </header>
+
+        <main id="content">
+            <!-- Тут буде відображатись контент -->
+        </main>
+
+        <footer>
+            <p>&copy; 2025 CoffeeCup. Усі права захищено.</p>
+        </footer>
+    </div>
+
+    <!-- Модальні вікна -->
+    <div id="login-modal" class="modal">
+        <div class="modal-content">
+            <span class="close">&times;</span>
+            <h2>Вхід</h2>
+            <form id="login-form">
+                <div class="form-group">
+                    <label for="login-username">Ім'я користувача:</label>
+                    <input type="text" id="login-username" required>
+                </div>
+                <div class="form-group">
+                    <label for="login-password">Пароль:</label>
+                    <input type="password" id="login-password" required>
+                </div>
+                <button type="submit">Увійти</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="register-modal" class="modal">
+        <div class="modal-content">
+            <span class="close">&times;</span>
+            <h2>Реєстрація</h2>
+            <form id="register-form">
+                <div class="form-group">
+                    <label for="register-username">Ім'я користувача:</label>
+                    <input type="text" id="register-username" required>
+                </div>
+                <div class="form-group">
+                    <label for="register-password">Пароль:</label>
+                    <input type="password" id="register-password" required>
+                </div>
+                <div class="form-group">
+                    <label for="register-role">Роль:</label>
+                    <select id="register-role">
+                        <option value="client">Клієнт</option>
+                        <option value="manager">Менеджер</option>
+                    </select>
+                </div>
+                <button type="submit">Зареєструватися</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="order-modal" class="modal">
+        <div class="modal-content">
+            <span class="close">&times;</span>
+            <h2>Оформлення замовлення</h2>
+            <form id="order-form">
+                <div class="form-group">
+                    <label for="order-shop">Кав'ярня:</label>
+                    <select id="order-shop" required>
+                        <!-- Буде заповнено динамічно -->
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="order-datetime">Дата і час:</label>
+                    <input type="datetime-local" id="order-datetime" required>
+                </div>
+                <div id="order-products">
+                    <!-- Буде заповнено динамічно -->
+                </div>
+                <button type="submit">Оформити замовлення</button>
+            </form>
+        </div>
+    </div>
+
+    <script>
+    // Глобальні змінні
+    let currentUser = null;
+    let currentPage = 'home';
+    let products = [];
+    let coffeeShops = [];
+    let orders = [];
+    let users = [];
+    let map = null;
+
+    // Ролі користувачів
+    const ROLES = {
+      GUEST: 'guest',
+      CLIENT: 'client',
+      MANAGER: 'manager',
+      ADMIN: 'admin'
+    };
+
+    // Статуси замовлень
+    const ORDER_STATUSES = {
+      NEW: 'new',
+      CONFIRMED: 'confirmed',
+      READY: 'ready',
+      COMPLETED: 'completed',
+      CANCELLED: 'cancelled'
+    };
+
+    // Переклад статусів
+    const STATUS_TRANSLATIONS = {
+      new: 'Нове',
+      confirmed: 'Підтверджено',
+      ready: 'Готове',
+      completed: 'Виконано',
+      cancelled: 'Скасовано'
+    };
+
+    // Ініціалізація сторінки
+    document.addEventListener('DOMContentLoaded', () => {
+      // Перевірка, чи є токен у локальному сховищі
+      const token = localStorage.getItem('token');
+      if (token) {
+        const userData = JSON.parse(localStorage.getItem('user'));
+        loginUser(userData, token);
+      }
+
+      // Обробники подій для навігації
+      document.querySelectorAll('nav a').forEach(link => {
+        link.addEventListener('click', (e) => {
+          e.preventDefault();
+          currentPage = e.target.getAttribute('data-page');
+          renderPage();
+        });
+      });
+
+      // Обробники для авторизації та реєстрації
+      document.getElementById('login-button').addEventListener('click', () => {
+        document.getElementById('login-modal').style.display = 'block';
+      });
+
+      document.getElementById('register-button').addEventListener('click', () => {
+        document.getElementById('register-modal').style.display = 'block';
+      });
+
+      document.getElementById('logout-button').addEventListener('click', () => {
+        logoutUser();
+      });
+
+      // Закриття модальних вікон
+      document.querySelectorAll('.close').forEach(closeBtn => {
+        closeBtn.addEventListener('click', () => {
+          closeBtn.closest('.modal').style.display = 'none';
+        });
+      });
+
+      // Обробники подій для форм
+      document.getElementById('login-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        login();
+      });
+
+      document.getElementById('register-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        register();
+      });
+
+      document.getElementById('order-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        submitOrder();
+      });
+
+      // Закриття модальних вікон при кліку поза ними
+      window.addEventListener('click', (e) => {
+        document.querySelectorAll('.modal').forEach(modal => {
+          if (e.target === modal) {
+            modal.style.display = 'none';
+          }
+        });
+      });
+
+      // Відобразити початкову сторінку
+      renderPage();
+    });
+        function setupParallax() {
+            // Добавляем фон с параллакс эффектом, если его еще нет
+            if (!document.querySelector('.parallax-bg')) {
+                const parallaxBg = document.createElement('div');
+                parallaxBg.className = 'parallax-bg';
+                document.body.appendChild(parallaxBg);
+            }
+
+            // Если это страница карты, добавляем соответствующий класс к body
+            if (currentPage === 'map') {
+                document.body.classList.add('map-page');
+            } else {
+                document.body.classList.remove('map-page');
+            }
+
+            // Эффект параллакса при прокрутке
+            window.addEventListener('scroll', function () {
+                if (currentPage !== 'map') {
+                    const parallaxBg = document.querySelector('.parallax-bg');
+                    const scrollPosition = window.pageYOffset;
+                    parallaxBg.style.transform = `translateY(${scrollPosition * 0.4}px)`;
+                }
+            });
+        }
+
+    // Функція авторизації
+    async function login() {
+      const username = document.getElementById('login-username').value;
+      const password = document.getElementById('login-password').value;
+
+      try {
+        const response = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ username, password })
+        });
+
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || 'Помилка авторизації');
+        }
+
+        const data = await response.json();
+        loginUser(data.user, data.token);
+        document.getElementById('login-modal').style.display = 'none';
+        document.getElementById('login-form').reset();
+
+        showNotification('Успішний вхід!');
+      } catch (error) {
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Функція реєстрації
+    async function register() {
+      const username = document.getElementById('register-username').value;
+      const password = document.getElementById('register-password').value;
+      const role = document.getElementById('register-role').value;
+
+      try {
+        const response = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ username, password, role })
+        });
+
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || 'Помилка реєстрації');
+        }
+
+        const data = await response.json();
+        document.getElementById('register-modal').style.display = 'none';
+        document.getElementById('register-form').reset();
+
+        if (role === ROLES.MANAGER) {
+          showNotification('Реєстрація успішна. Очікуйте підтвердження адміністратором.');
+        } else {
+          loginUser(data.user, data.token);
+          showNotification('Реєстрація успішна!');
+        }
+      } catch (error) {
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Функція для входу користувача
+        function loginUser(user, token) {
+            if (!user) {
+                console.error('Ошибка: пользователь не определен');
+                showNotification('Ошибка авторизации: данные пользователя отсутствуют', 'error');
+                return;
+            }
+
+            currentUser = user;
+            localStorage.setItem('token', token);
+            localStorage.setItem('user', JSON.stringify(user));
+
+            // Отображение имени пользователя
+            document.getElementById('username-display').textContent = user.username;
+
+            // Оновлення елементів інтерфейсу
+            document.getElementById('login-button').style.display = 'none';
+            document.getElementById('register-button').style.display = 'none';
+            document.getElementById('user-info').style.display = 'flex';
+
+            // Відображення елементів меню залежно від ролі
+            document.getElementById('orders-menu-item').style.display = user.role === ROLES.CLIENT ? 'block' : 'none';
+            document.getElementById('admin-menu-item').style.display = user.role === ROLES.ADMIN ? 'block' : 'none';
+            document.getElementById('manager-menu-item').style.display = user.role === ROLES.MANAGER ? 'block' : 'none';
+
+            // Оновлення вмісту сторінки
+            renderPage();
+        }
+
+    // Функція для виходу користувача
+    function logoutUser() {
+      currentUser = null;
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+
+      // Оновлення елементів інтерфейсу
+      document.getElementById('login-button').style.display = 'inline-block';
+      document.getElementById('register-button').style.display = 'inline-block';
+      document.getElementById('user-info').style.display = 'none';
+
+      // Приховання елементів меню
+      document.getElementById('orders-menu-item').style.display = 'none';
+      document.getElementById('admin-menu-item').style.display = 'none';
+      document.getElementById('manager-menu-item').style.display = 'none';
+
+      // Перехід на головну сторінку
+      currentPage = 'home';
+      renderPage();
+
+      showNotification('Ви вийшли з системи');
+    }
+
+    // Функція відображення сторінки
+        function renderPage() {
+            const contentElement = document.getElementById('content');
+
+            switch (currentPage) {
+                case 'home':
+                    renderHomePage(contentElement);
+                    break;
+                case 'products':
+                    renderProductsPage(contentElement);
+                    break;
+                case 'map':
+                    renderMapPage(contentElement);
+                    break;
+                case 'orders':
+                    renderOrdersPage(contentElement);
+                    break;
+                case 'admin':
+                    renderAdminPage(contentElement);
+                    break;
+                case 'manager':
+                    renderManagerPage(contentElement);
+                    break;
+                default:
+                    renderHomePage(contentElement);
+            }
+
+            // Настройка параллакса после отрисовки страницы
+            setupParallax();
+        }
+
+    // Функція відображення головної сторінки
+    function renderHomePage(contentElement) {
+      contentElement.innerHTML = `
+        <div class="hero">
+          <h2>Ласкаво просимо до CoffeeCup!</h2>
+          <p>Найкраща кава для найкращих моментів</p>
+        </div>
+        <div class="featured-products">
+          <h3>Наші популярні напої</h3>
+          <div class="products-grid" id="featured-products-grid">
+            <div class="loading">Завантаження...</div>
+          </div>
+        </div>
+        <div class="about-us">
+          <h3>Про нас</h3>
+          <p>CoffeeCup - це мережа затишних кав'ярень, де ви можете насолодитися високоякісною кавою та смачними десертами. Ми працюємо з найкращими постачальниками кави зі всього світу, щоб запропонувати вам неперевершений смак та аромат.</p>
+        </div>
+      `;
+
+      // Завантаження популярних товарів
+      fetchFeaturedProducts();
+    }
+
+    // Функція завантаження популярних товарів
+    async function fetchFeaturedProducts() {
+      try {
+        const response = await fetch('/api/products');
+        if (!response.ok) {
+          throw new Error('Помилка завантаження товарів');
+        }
+
+        products = await response.json();
+        const featuredProducts = products.slice(0, 3); // Обмеження до 3 товарів
+
+        const gridElement = document.getElementById('featured-products-grid');
+        if (gridElement) {
+          gridElement.innerHTML = featuredProducts.map(product => `
+            <div class="product-card">
+              <div class="product-image">
+                <img src="/images/${product.image || 'placeholder.jpg'}" alt="${product.name}">
+              </div>
+              <h4>${product.name}</h4>
+              <p>${product.description}</p>
+              <p class="price">${product.price} грн</p>
+              ${currentUser && currentUser.role === ROLES.CLIENT ?
+                `<button class="order-button" onclick="openOrderModal([${product.id}])">Замовити</button>` : ''}
+            </div>
+          `).join('');
+        }
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Функція відображення сторінки товарів
+    async function renderProductsPage(contentElement) {
+      contentElement.innerHTML = `
+        <div class="products-container">
+          <h2>Каталог товарів</h2>
+          <div class="product-categories">
+            <button class="category-button active" data-category="all">Усі</button>
+            <button class="category-button" data-category="Кава">Кава</button>
+            <button class="category-button" data-category="Десерти">Десерти</button>
+          </div>
+          <div class="products-grid" id="products-grid">
+            <div class="loading">Завантаження...</div>
+          </div>
+        </div>
+      `;
+
+      // Додавання обробників для фільтрації за категоріями
+      document.querySelectorAll('.category-button').forEach(button => {
+        button.addEventListener('click', (e) => {
+          document.querySelectorAll('.category-button').forEach(btn => btn.classList.remove('active'));
+          e.target.classList.add('active');
+          filterProducts(e.target.getAttribute('data-category'));
+        });
+      });
+
+      // Завантаження товарів
+      await fetchProducts();
+      filterProducts('all');
+    }
+
+    // Функція завантаження товарів
+    async function fetchProducts() {
+      try {
+        if (products.length === 0) {
+          const response = await fetch('/api/products');
+          if (!response.ok) {
+            throw new Error('Помилка завантаження товарів');
+          }
+
+          products = await response.json();
+        }
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Функція фільтрації товарів за категорією
+    function filterProducts(category) {
+      const filteredProducts = category === 'all' ? products : products.filter(p => p.category === category);
+
+      const gridElement = document.getElementById('products-grid');
+      if (gridElement) {
+        gridElement.innerHTML = filteredProducts.length > 0 ?
+          filteredProducts.map(product => `
+            <div class="product-card">
+              <div class="product-image">
+                <img src="/images/${product.image || 'placeholder.jpg'}" alt="${product.name}">
+              </div>
+              <h4>${product.name}</h4>
+              <p>${product.description}</p>
+              <p class="price">${product.price} грн</p>
+              ${currentUser && currentUser.role === ROLES.CLIENT ?
+                `<button class="order-button" onclick="openOrderModal([${product.id}])">Замовити</button>` : ''}
+            </div>
+          `).join('') :
+          '<p class="no-products">Немає товарів у цій категорії</p>';
+      }
+    }
+
+    // Функція відображення сторінки карти
+    async function renderMapPage(contentElement) {
+      contentElement.innerHTML = `
+        <div class="map-container">
+          <h2>Карта кав'ярень</h2>
+          <div id="coffee-map"></div>
+          <div class="coffee-shops-list" id="coffee-shops-list">
+            <div class="loading">Завантаження...</div>
+          </div>
+        </div>
+      `;
+
+      // Завантаження кав'ярень
+      await fetchCoffeeShops();
+
+      // Ініціалізація карти
+      initMap();
+    }
+
+    // Функція завантаження кав'ярень
+    async function fetchCoffeeShops() {
+      try {
+        const response = await fetch('/api/coffee-shops');
+        if (!response.ok) {
+          throw new Error('Помилка завантаження кав\'ярень');
+        }
+
+        coffeeShops = await response.json();
+
+        // Відображення списку кав'ярень
+        const listElement = document.getElementById('coffee-shops-list');
+        if (listElement) {
+          listElement.innerHTML = coffeeShops.map(shop => `
+            <div class="coffee-shop-item">
+              <h3>${shop.name}</h3>
+              <p><strong>Адреса:</strong> ${shop.address}</p>
+              <p><strong>Години роботи:</strong> ${shop.workingHours}</p>
+              ${currentUser && currentUser.role === ROLES.CLIENT ?
+                `<button class="order-button" onclick="openOrderModal([], ${shop.id})">Зробити замовлення</button>` : ''}
+            </div>
+          `).join('');
+        }
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Функція ініціалізації карти
+    function initMap() {
+      const mapElement = document.getElementById('coffee-map');
+      if (!mapElement) return;
+
+      // Створення карти
+      map = L.map('coffee-map').setView([50.45, 30.52], 12);
+
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+      }).addTo(map);
+
+      // Додавання маркерів кав'ярень
+      coffeeShops.forEach(shop => {
+        const marker = L.marker([shop.location.lat, shop.location.lng]).addTo(map);
+
+        marker.bindPopup(`
+          <div class="map-popup">
+            <h3>${shop.name}</h3>
+            <p><strong>Адреса:</strong> ${shop.address}</p>
+            <p><strong>Години роботи:</strong> ${shop.workingHours}</p>
+          </div>
+        `);
+      });
+    }
+
+    // Функція відображення сторінки замовлень
+    async function renderOrdersPage(contentElement) {
+      if (!currentUser || currentUser.role !== ROLES.CLIENT) {
+        contentElement.innerHTML = '<div class="error-message">Доступ заборонено</div>';
+        return;
+      }
+
+      contentElement.innerHTML = `
+        <div class="orders-container">
+          <h2>Мої замовлення</h2>
+          <div id="orders-list">
+            <div class="loading">Завантаження...</div>
+          </div>
+        </div>
+      `;
+
+      // Завантаження замовлень
+      await fetchOrders();
+
+      // Відображення списку замовлень
+      const listElement = document.getElementById('orders-list');
+      if (listElement) {
+        listElement.innerHTML = orders.length > 0 ?
+          orders.map(order => `
+            <div class="order-item">
+              <div class="order-header">
+                <h3>Замовлення #${order.id}</h3>
+                <span class="order-status ${order.status}">${STATUS_TRANSLATIONS[order.status]}</span>
+              </div>
+              <p><strong>Кав'ярня:</strong> ${order.coffeeShopName}</p>
+              <p><strong>Дата і час:</strong> ${formatDateTime(order.datetime)}</p>
+              <div class="order-details">
+                <h4>Товари:</h4>
+                <ul>
+                  ${order.items.map(item => `
+                    <li>${item.productName} x ${item.quantity} - ${item.price * item.quantity} грн</li>
+                  `).join('')}
+                </ul>
+                <p class="order-total"><strong>Загальна сума:</strong> ${calculateOrderTotal(order)} грн</p>
+              </div>
+              <p class="order-date"><small>Створено: ${formatDateTime(order.createdAt)}</small></p>
+            </div>
+          `).join('') :
+          '<p class="no-orders">У вас ще немає замовлень</p>';
+      }
+    }
+
+    // Функція завантаження замовлень
+    async function fetchOrders() {
+      try {
+        const response = await fetch('/api/orders', {
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('token')}`
+          }
+        });
+
+        if (!response.ok) {
+          throw new Error('Помилка завантаження замовлень');
+        }
+
+        orders = await response.json();
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Функція відображення сторінки адміністратора
+    async function renderAdminPage(contentElement) {
+      if (!currentUser || currentUser.role !== ROLES.ADMIN) {
+        contentElement.innerHTML = '<div class="error-message">Доступ заборонено</div>';
+        return;
+      }
+
+      contentElement.innerHTML = `
+        <div class="admin-container">
+          <h2>Адміністративна панель</h2>
+
+          <div class="admin-section">
+            <h3>Управління товарами</h3>
+            <button id="add-product-btn" class="action-button">Додати товар</button>
+            <div id="products-admin-list">
+              <div class="loading">Завантаження...</div>
+            </div>
+          </div>
+
+          <div class="admin-section">
+            <h3>Управління користувачами</h3>
+            <div id="users-admin-list">
+              <div class="loading">Завантаження...</div>
+            </div>
+
+          <div class="admin-section">
+            <h3>Управління кав'ярнями</h3>
+            <button id="add-coffee-shop-btn" class="action-button">Додати кав'ярню</button>
+            <div id="coffee-shops-admin-list">
+              <div class="loading">Завантаження...</div>
+            </div>
+          </div>
+
+          <div class="admin-section">
+            <h3>Усі замовлення</h3>
+            <div id="orders-admin-list">
+              <div class="loading">Завантаження...</div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      // Додавання обробників подій
+      document.getElementById('add-product-btn').addEventListener('click', () => openProductModal());
+      document.getElementById('add-coffee-shop-btn').addEventListener('click', () => openCoffeeShopModal());
+
+      // Завантаження даних
+      await fetchProducts();
+      await fetchCoffeeShops();
+      await fetchUsers();
+      await fetchOrders();
+
+      // Відображення таблиць з даними
+      renderProductsAdminTable();
+      renderUsersAdminTable();
+      renderCoffeeShopsAdminTable();
+      renderOrdersAdminTable();
+    }
+
+    // Функція завантаження користувачів
+    async function fetchUsers() {
+      try {
+        const response = await fetch('/api/users', {
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('token')}`
+          }
+        });
+
+        if (!response.ok) {
+          throw new Error('Помилка завантаження користувачів');
+        }
+
+        users = await response.json();
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Функція відображення таблиці товарів для адміна
+    function renderProductsAdminTable() {
+      const tableElement = document.getElementById('products-admin-list');
+      if (!tableElement) return;
+
+      tableElement.innerHTML = `
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Назва</th>
+              <th>Категорія</th>
+              <th>Ціна</th>
+              <th>Дії</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${products.map(product => `
+              <tr>
+                <td>${product.id}</td>
+                <td>${product.name}</td>
+                <td>${product.category}</td>
+                <td>${product.price} грн</td>
+                <td>
+                  <button class="edit-btn" onclick="openProductModal(${product.id})">Редагувати</button>
+                  <button class="delete-btn" onclick="deleteProduct(${product.id})">Видалити</button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    // Функція відображення таблиці користувачів для адміна
+    function renderUsersAdminTable() {
+      const tableElement = document.getElementById('users-admin-list');
+      if (!tableElement) return;
+
+      tableElement.innerHTML = `
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Ім'я користувача</th>
+              <th>Роль</th>
+              <th>Статус</th>
+              <th>Дії</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${users.map(user => `
+              <tr>
+                <td>${user.id}</td>
+                <td>${user.username}</td>
+                <td>${translateRole(user.role)}</td>
+                <td>${user.role === 'manager' ? (user.approved ? 'Затверджено' : 'Очікує затвердження') : '-'}</td>
+                <td>
+                  ${user.role === 'manager' && !user.approved ?
+                    `<button class="approve-btn" onclick="approveManager(${user.id})">Затвердити</button>` : ''}
+                  ${user.role !== 'admin' ?
+                    `<button class="delete-btn" onclick="deleteUser(${user.id})">Видалити</button>` : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    // Функція відображення таблиці кав'ярень для адміна
+    function renderCoffeeShopsAdminTable() {
+      const tableElement = document.getElementById('coffee-shops-admin-list');
+      if (!tableElement) return;
+
+      tableElement.innerHTML = `
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Назва</th>
+              <th>Адреса</th>
+              <th>Години роботи</th>
+              <th>Менеджер</th>
+              <th>Дії</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${coffeeShops.map(shop => `
+              <tr>
+                <td>${shop.id}</td>
+                <td>${shop.name}</td>
+                <td>${shop.address}</td>
+                <td>${shop.workingHours}</td>
+                <td>${shop.managerName || '-'}</td>
+                <td>
+                  <button class="edit-btn" onclick="openCoffeeShopModal(${shop.id})">Редагувати</button>
+                  <button class="delete-btn" onclick="deleteCoffeeShop(${shop.id})">Видалити</button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    // Функція відображення таблиці замовлень для адміна
+    function renderOrdersAdminTable() {
+      const tableElement = document.getElementById('orders-admin-list');
+      if (!tableElement) return;
+
+      tableElement.innerHTML = `
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Клієнт</th>
+              <th>Кав'ярня</th>
+              <th>Дата і час</th>
+              <th>Статус</th>
+              <th>Сума</th>
+              <th>Дії</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${orders.map(order => `
+              <tr>
+                <td>${order.id}</td>
+                <td>${order.username}</td>
+                <td>${order.coffeeShopName}</td>
+                <td>${formatDateTime(order.datetime)}</td>
+                <td><span class="order-status ${order.status}">${STATUS_TRANSLATIONS[order.status]}</span></td>
+                <td>${calculateOrderTotal(order)} грн</td>
+                <td>
+                  <button class="view-btn" onclick="viewOrder(${order.id})">Переглянути</button>
+                  <select class="status-select" onchange="updateOrderStatus(${order.id}, this.value)">
+                    <option value="" disabled selected>Змінити статус</option>
+                    <option value="confirmed">Підтвердити</option>
+                    <option value="ready">Готове</option>
+                    <option value="completed">Виконано</option>
+                    <option value="cancelled">Скасувати</option>
+                  </select>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    // Функція відображення сторінки менеджера
+    async function renderManagerPage(contentElement) {
+      if (!currentUser || currentUser.role !== ROLES.MANAGER) {
+        contentElement.innerHTML = '<div class="error-message">Доступ заборонено</div>';
+        return;
+      }
+
+      contentElement.innerHTML = `
+        <div class="manager-container">
+          <h2>Панель менеджера</h2>
+
+          <div class="manager-section">
+            <h3>Мої кав'ярні</h3>
+            <button id="add-coffee-shop-manager-btn" class="action-button">Додати кав'ярню</button>
+            <div id="coffee-shops-manager-list">
+              <div class="loading">Завантаження...</div>
+            </div>
+          </div>
+
+          <div class="manager-section">
+            <h3>Замовлення</h3>
+            <div id="orders-manager-list">
+              <div class="loading">Завантаження...</div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      // Додавання обробників подій
+      document.getElementById('add-coffee-shop-manager-btn').addEventListener('click', () => openCoffeeShopModal());
+
+      // Завантаження даних
+      await fetchCoffeeShops();
+      await fetchOrders();
+
+      // Фільтрація кав'ярень менеджера
+      const managerCoffeeShops = coffeeShops.filter(shop => shop.managerId === currentUser.id);
+
+      // Відображення кав'ярень менеджера
+      const coffeeShopsListElement = document.getElementById('coffee-shops-manager-list');
+      if (coffeeShopsListElement) {
+        coffeeShopsListElement.innerHTML = managerCoffeeShops.length > 0 ? `
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Назва</th>
+                <th>Адреса</th>
+                <th>Години роботи</th>
+                <th>Дії</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${managerCoffeeShops.map(shop => `
+                <tr>
+                  <td>${shop.id}</td>
+                  <td>${shop.name}</td>
+                  <td>${shop.address}</td>
+                  <td>${shop.workingHours}</td>
+                  <td>
+                    <button class="edit-btn" onclick="openCoffeeShopModal(${shop.id})">Редагувати</button>
+                    <button class="delete-btn" onclick="deleteCoffeeShop(${shop.id})">Видалити</button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        ` : '<p class="no-items">У вас ще немає кав\'ярень</p>';
+      }
+
+      // Фільтрація замовлень для кав'ярень менеджера
+      const managerCoffeeShopIds = managerCoffeeShops.map(shop => shop.id);
+      const managerOrders = orders.filter(order => managerCoffeeShopIds.includes(order.coffeeShopId));
+
+      // Відображення замовлень для кав'ярень менеджера
+      const ordersListElement = document.getElementById('orders-manager-list');
+      if (ordersListElement) {
+        ordersListElement.innerHTML = managerOrders.length > 0 ? `
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Клієнт</th>
+                <th>Кав'ярня</th>
+                <th>Дата і час</th>
+                <th>Статус</th>
+                <th>Сума</th>
+                <th>Дії</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${managerOrders.map(order => `
+                <tr>
+                  <td>${order.id}</td>
+                  <td>${order.username}</td>
+                  <td>${order.coffeeShopName}</td>
+                  <td>${formatDateTime(order.datetime)}</td>
+                  <td><span class="order-status ${order.status}">${STATUS_TRANSLATIONS[order.status]}</span></td>
+                  <td>${calculateOrderTotal(order)} грн</td>
+                  <td>
+                    <button class="view-btn" onclick="viewOrder(${order.id})">Переглянути</button>
+                    <select class="status-select" onchange="updateOrderStatus(${order.id}, this.value)">
+                      <option value="" disabled selected>Змінити статус</option>
+                      <option value="confirmed">Підтвердити</option>
+                      <option value="ready">Готове</option>
+                      <option value="completed">Виконано</option>
+                      <option value="cancelled">Скасувати</option>
+                    </select>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        ` : '<p class="no-items">Замовлень немає</p>';
+      }
+    }
+
+    // Функція відкриття модального вікна замовлення
+    async function openOrderModal(productIds = [], coffeeShopId = null) {
+      if (!currentUser || currentUser.role !== ROLES.CLIENT) {
+        showNotification('Для замовлення необхідно увійти як клієнт', 'error');
+        return;
+      }
+
+      // Завантаження даних, якщо вони ще не завантажені
+      if (products.length === 0) await fetchProducts();
+      if (coffeeShops.length === 0) await fetchCoffeeShops();
+
+      // Заповнення списку кав'ярень
+      const shopSelect = document.getElementById('order-shop');
+      shopSelect.innerHTML = coffeeShops.map(shop =>
+        `<option value="${shop.id}" ${coffeeShopId === shop.id ? 'selected' : ''}>${shop.name}</option>`
+      ).join('');
+
+      // Заповнення списку товарів
+      const productsContainer = document.getElementById('order-products');
+      productsContainer.innerHTML = `
+        <h3>Виберіть товари:</h3>
+        <div class="order-products-list">
+          ${products.map(product => `
+            <div class="order-product-item">
+              <label>
+                <input type="checkbox" name="product-${product.id}" ${productIds.includes(product.id) ? 'checked' : ''}>
+                ${product.name} - ${product.price} грн
+              </label>
+              <div class="quantity-control">
+                <label for="quantity-${product.id}">Кількість:</label>
+                <input type="number" id="quantity-${product.id}" min="1" value="1" ${productIds.includes(product.id) ? '' : 'disabled'}>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+
+      // Додавання обробників для чекбоксів товарів
+      document.querySelectorAll('.order-product-item input[type="checkbox"]').forEach(checkbox => {
+        checkbox.addEventListener('change', (e) => {
+          const productId = e.target.name.split('-')[1];
+          const quantityInput = document.getElementById(`quantity-${productId}`);
+          quantityInput.disabled = !e.target.checked;
+        });
+      });
+
+      // Встановлення мінімальної дати для datetime-local (поточний час + 30 хвилин)
+      const now = new Date();
+      now.setMinutes(now.getMinutes() + 30);
+      const minDateTime = now.toISOString().slice(0, 16);
+      document.getElementById('order-datetime').min = minDateTime;
+
+      // Якщо datetime ще не встановлено або менше мінімальної дати, встановлюємо мінімальну
+      const datetimeInput = document.getElementById('order-datetime');
+      if (!datetimeInput.value || new Date(datetimeInput.value) < now) {
+        datetimeInput.value = minDateTime;
+      }
+
+      // Відображення модального вікна
+      document.getElementById('order-modal').style.display = 'block';
+    }
+
+    // Функція відправки замовлення
+    async function submitOrder() {
+      try {
+        const coffeeShopId = parseInt(document.getElementById('order-shop').value);
+        const datetime = document.getElementById('order-datetime').value;
+
+        // Збір вибраних товарів
+        const items = [];
+        document.querySelectorAll('.order-product-item input[type="checkbox"]:checked').forEach(checkbox => {
+          const productId = parseInt(checkbox.name.split('-')[1]);
+          const quantity = parseInt(document.getElementById(`quantity-${productId}`).value) || 1;
+
+          items.push({ productId, quantity });
+        });
+
+        if (items.length === 0) {
+          showNotification('Будь ласка, виберіть хоча б один товар', 'error');
+          return;
+        }
+
+        // Відправка замовлення на сервер
+        const response = await fetch('/api/orders', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${localStorage.getItem('token')}`
+          },
+          body: JSON.stringify({
+            coffeeShopId,
+            datetime,
+            items
+          })
+        });
+
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || 'Помилка створення замовлення');
+        }
+
+        showNotification('Замовлення успішно створено!');
+        document.getElementById('order-modal').style.display = 'none';
+
+        // Оновлення замовлень і перехід на сторінку замовлень
+        await fetchOrders();
+        currentPage = 'orders';
+        renderPage();
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Функція схвалення менеджера
+    async function approveManager(userId) {
+      try {
+        const response = await fetch(`/api/users/${userId}/approve`, {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('token')}`
+          }
+        });
+
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || 'Помилка затвердження менеджера');
+        }
+
+        showNotification('Менеджера успішно затверджено');
+
+        // Оновлення списку користувачів
+        await fetchUsers();
+        renderUsersAdminTable();
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Функція видалення користувача
+    async function deleteUser(userId) {
+      if (!confirm('Ви впевнені, що хочете видалити цього користувача?')) {
+        return;
+      }
+
+      try {
+        const response = await fetch(`/api/users/${userId}`, {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('token')}`
+          }
+        });
+
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || 'Помилка видалення користувача');
+        }
+
+        showNotification('Користувача успішно видалено');
+
+        // Оновлення списків даних
+        await fetchUsers();
+        await fetchCoffeeShops();
+        await fetchOrders();
+
+        renderUsersAdminTable();
+        renderCoffeeShopsAdminTable();
+        renderOrdersAdminTable();
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Функція оновлення статусу замовлення
+    async function updateOrderStatus(orderId, status) {
+      try {
+        const response = await fetch(`/api/orders/${orderId}/status`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${localStorage.getItem('token')}`
+          },
+          body: JSON.stringify({ status })
+        });
+
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || 'Помилка оновлення статусу замовлення');
+        }
+
+        showNotification('Статус замовлення успішно оновлено');
+
+        // Оновлення замовлень
+        await fetchOrders();
+
+        // Оновлення відповідної таблиці залежно від ролі
+        if (currentUser.role === ROLES.ADMIN) {
+          renderOrdersAdminTable();
+        } else if (currentUser.role === ROLES.MANAGER) {
+          renderManagerPage(document.getElementById('content'));
+        } else if (currentUser.role === ROLES.CLIENT) {
+          renderOrdersPage(document.getElementById('content'));
+        }
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Допоміжні функції
+
+    // Функція форматування дати і часу
+    function formatDateTime(dateTimeString) {
+      const date = new Date(dateTimeString);
+      return `${date.toLocaleDateString('uk-UA')} ${date.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}`;
+    }
+
+    // Функція розрахунку загальної суми замовлення
+    function calculateOrderTotal(order) {
+      return order.items.reduce((total, item) => total + (item.price * item.quantity), 0);
+    }
+
+    // Функція перекладу ролі
+    function translateRole(role) {
+      const translations = {
+        admin: 'Адміністратор',
+        manager: 'Менеджер',
+        client: 'Клієнт'
+      };
+
+      return translations[role] || role;
+    }
+
+    // Функція відображення повідомлень
+    function showNotification(message, type = 'success') {
+      const notification = document.createElement('div');
+      notification.className = `notification ${type}`;
+      notification.textContent = message;
+
+      document.body.appendChild(notification);
+
+      // Анімація появи
+      setTimeout(() => {
+        notification.style.opacity = '1';
+        notification.style.transform = 'translateY(0)';
+      }, 10);
+
+      // Автоматичне закриття через 3 секунди
+      setTimeout(() => {
+        notification.style.opacity = '0';
+        notification.style.transform = 'translateY(-20px)';
+
+        // Видалення елемента після анімації
+        setTimeout(() => {
+          document.body.removeChild(notification);
+        }, 300);
+      }, 3000);
+    }
+
+    // Глобальні функції для виклику з HTML
+
+    // Функція відкриття модального вікна для редагування товару
+    window.openProductModal = async function(productId = null) {
+      // Створення модального вікна динамічно, якщо його ще немає
+      let modalElement = document.getElementById('product-modal');
+
+      if (!modalElement) {
+        modalElement = document.createElement('div');
+        modalElement.id = 'product-modal';
+        modalElement.className = 'modal';
+
+        modalElement.innerHTML = `
+          <div class="modal-content">
+            <span class="close">&times;</span>
+            <h2 id="product-modal-title">Додати товар</h2>
+            <form id="product-form">
+              <input type="hidden" id="product-id">
+              <div class="form-group">
+                <label for="product-name">Назва:</label>
+                <input type="text" id="product-name" required>
+              </div>
+              <div class="form-group">
+                <label for="product-description">Опис:</label>
+                <textarea id="product-description" required></textarea>
+              </div>
+              <div class="form-group">
+                <label for="product-price">Ціна (грн):</label>
+                <input type="number" id="product-price" min="0" step="0.01" required>
+              </div>
+              <div class="form-group">
+                <label for="product-category">Категорія:</label>
+                <select id="product-category" required>
+                  <option value="Кава">Кава</option>
+                  <option value="Десерти">Десерти</option>
+                  <option value="Інше">Інше</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="product-image">Зображення:</label>
+                <input type="text" id="product-image" placeholder="Назва файлу, наприклад: espresso.jpg">
+              </div>
+              <button type="submit">Зберегти</button>
+            </form>
+          </div>
+        `;
+
+        document.body.appendChild(modalElement);
+
+        // Додавання обробників подій
+        modalElement.querySelector('.close').addEventListener('click', () => {
+          modalElement.style.display = 'none';
+        });
+
+        document.getElementById('product-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          await saveProduct();
+        });
+      }
+
+      // Заповнення форми даними, якщо це редагування
+      const titleElement = document.getElementById('product-modal-title');
+      const idInput = document.getElementById('product-id');
+      const nameInput = document.getElementById('product-name');
+      const descriptionInput = document.getElementById('product-description');
+      const priceInput = document.getElementById('product-price');
+      const categoryInput = document.getElementById('product-category');
+      const imageInput = document.getElementById('product-image');
+
+      if (productId) {
+        titleElement.textContent = 'Редагувати товар';
+
+        const product = products.find(p => p.id === productId);
+        if (product) {
+          idInput.value = product.id;
+          nameInput.value = product.name;
+          descriptionInput.value = product.description;
+          priceInput.value = product.price;
+          categoryInput.value = product.category;
+          imageInput.value = product.image || '';
+        }
+      } else {
+        titleElement.textContent = 'Додати товар';
+        idInput.value = '';
+        nameInput.value = '';
+        descriptionInput.value = '';
+        priceInput.value = '';
+        categoryInput.value = 'Кава';
+        imageInput.value = '';
+      }
+
+      modalElement.style.display = 'block';
+    };
+
+    // Функція збереження товару
+    async function saveProduct() {
+      const productId = document.getElementById('product-id').value;
+      const product = {
+        name: document.getElementById('product-name').value,
+        description: document.getElementById('product-description').value,
+        price: parseFloat(document.getElementById('product-price').value),
+        category: document.getElementById('product-category').value,
+        image: document.getElementById('product-image').value
+      };
+
+      try {
+        let response;
+
+        if (productId) {
+          // Оновлення існуючого товару
+          response = await fetch(`/api/products/${productId}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${localStorage.getItem('token')}`
+            },
+            body: JSON.stringify(product)
+          });
+        } else {
+          // Створення нового товару
+          response = await fetch('/api/products', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${localStorage.getItem('token')}`
+            },
+            body: JSON.stringify(product)
+          });
+        }
+
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || 'Помилка збереження товару');
+        }
+
+        showNotification(productId ? 'Товар успішно оновлено' : 'Товар успішно додано');
+        document.getElementById('product-modal').style.display = 'none';
+
+        // Оновлення списку товарів
+        await fetchProducts();
+
+        // Оновлення відповідної сторінки
+        if (currentPage === 'admin') {
+          renderProductsAdminTable();
+        } else if (currentPage === 'products') {
+          renderProductsPage(document.getElementById('content'));
+        }
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Функція видалення товару
+    window.deleteProduct = async function(productId) {
+      if (!confirm('Ви впевнені, що хочете видалити цей товар?')) {
+        return;
+      }
+
+      try {
+        const response = await fetch(`/api/products/${productId}`, {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('token')}`
+          }
+        });
+
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || 'Помилка видалення товару');
+        }
+
+        showNotification('Товар успішно видалено');
+
+        // Оновлення списку товарів
+        await fetchProducts();
+
+        // Оновлення відповідної сторінки
+        if (currentPage === 'admin') {
+          renderProductsAdminTable();
+        } else if (currentPage === 'products') {
+          renderProductsPage(document.getElementById('content'));
+        }
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    };
+
+    // Функція відкриття модального вікна для редагування кав'ярні
+    window.openCoffeeShopModal = async function(coffeeShopId = null) {
+      // Створення модального вікна динамічно, якщо його ще немає
+      let modalElement = document.getElementById('coffee-shop-modal');
+
+      if (!modalElement) {
+        modalElement = document.createElement('div');
+        modalElement.id = 'coffee-shop-modal';
+        modalElement.className = 'modal';
+
+        modalElement.innerHTML = `
+          <div class="modal-content">
+            <span class="close">&times;</span>
+            <h2 id="coffee-shop-modal-title">Додати кав'ярню</h2>
+            <form id="coffee-shop-form">
+              <input type="hidden" id="coffee-shop-id">
+              <div class="form-group">
+                <label for="coffee-shop-name">Назва:</label>
+                <input type="text" id="coffee-shop-name" required>
+              </div>
+              <div class="form-group">
+                <label for="coffee-shop-address">Адреса:</label>
+                <input type="text" id="coffee-shop-address" required>
+              </div>
+              <div class="form-group">
+                <label for="coffee-shop-lat">Широта:</label>
+                <input type="number" id="coffee-shop-lat" step="0.000001" required>
+              </div>
+              <div class="form-group">
+                <label for="coffee-shop-lng">Довгота:</label>
+                <input type="number" id="coffee-shop-lng" step="0.000001" required>
+              </div>
+              <div class="form-group">
+                <label for="coffee-shop-hours">Години роботи:</label>
+                <input type="text" id="coffee-shop-hours" placeholder="наприклад: 08:00 - 22:00" required>
+              </div>
+              <button type="submit">Зберегти</button>
+            </form>
+          </div>
+        `;
+
+        document.body.appendChild(modalElement);
+
+        // Додавання обробників подій
+        modalElement.querySelector('.close').addEventListener('click', () => {
+          modalElement.style.display = 'none';
+        });
+
+        document.getElementById('coffee-shop-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          await saveCoffeeShop();
+        });
+      }
+
+      // Заповнення форми даними, якщо це редагування
+      const titleElement = document.getElementById('coffee-shop-modal-title');
+      const idInput = document.getElementById('coffee-shop-id');
+      const nameInput = document.getElementById('coffee-shop-name');
+      const addressInput = document.getElementById('coffee-shop-address');
+      const latInput = document.getElementById('coffee-shop-lat');
+      const lngInput = document.getElementById('coffee-shop-lng');
+      const hoursInput = document.getElementById('coffee-shop-hours');
+
+      if (coffeeShopId) {
+        titleElement.textContent = 'Редагувати кав\'ярню';
+
+        const coffeeShop = coffeeShops.find(c => c.id === coffeeShopId);
+        if (coffeeShop) {
+          idInput.value = coffeeShop.id;
+          nameInput.value = coffeeShop.name;
+          addressInput.value = coffeeShop.address;
+          latInput.value = coffeeShop.location.lat;
+          lngInput.value = coffeeShop.location.lng;
+          hoursInput.value = coffeeShop.workingHours;
+        }
+      } else {
+        titleElement.textContent = 'Додати кав\'ярню';
+        idInput.value = '';
+        nameInput.value = '';
+        addressInput.value = '';
+        latInput.value = '50.450001'; // Київ
+        lngInput.value = '30.523333'; // Київ
+        hoursInput.value = '09:00 - 21:00';
+      }
+
+      modalElement.style.display = 'block';
+    };
+
+    // Функція збереження кав'ярні
+    async function saveCoffeeShop() {
+      const coffeeShopId = document.getElementById('coffee-shop-id').value;
+      const coffeeShop = {
+        name: document.getElementById('coffee-shop-name').value,
+        address: document.getElementById('coffee-shop-address').value,
+        location: {
+          lat: parseFloat(document.getElementById('coffee-shop-lat').value),
+          lng: parseFloat(document.getElementById('coffee-shop-lng').value)
+        },
+        workingHours: document.getElementById('coffee-shop-hours').value
+      };
+
+      try {
+        let response;
+
+        if (coffeeShopId) {
+          // Оновлення існуючої кав'ярні
+          response = await fetch(`/api/coffee-shops/${coffeeShopId}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${localStorage.getItem('token')}`
+            },
+            body: JSON.stringify(coffeeShop)
+          });
+        } else {
+          // Створення нової кав'ярні
+          response = await fetch('/api/coffee-shops', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${localStorage.getItem('token')}`
+            },
+            body: JSON.stringify(coffeeShop)
+          });
+        }
+
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || 'Помилка збереження кав\'ярні');
+        }
+
+        showNotification(coffeeShopId ? 'Кав\'ярню успішно оновлено' : 'Кав\'ярню успішно додано');
+        document.getElementById('coffee-shop-modal').style.display = 'none';
+
+        // Оновлення списку кав'ярень
+        await fetchCoffeeShops();
+
+        // Оновлення відповідної сторінки
+        if (currentPage === 'admin') {
+          renderCoffeeShopsAdminTable();
+        } else if (currentPage === 'manager') {
+          renderManagerPage(document.getElementById('content'));
+        } else if (currentPage === 'map') {
+          renderMapPage(document.getElementById('content'));
+        }
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    }
+
+    // Функція видалення кав'ярні
+    window.deleteCoffeeShop = async function(coffeeShopId) {
+      if (!confirm('Ви впевнені, що хочете видалити цю кав\'ярню?')) {
+        return;
+      }
+
+      try {
+        const response = await fetch(`/api/coffee-shops/${coffeeShopId}`, {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('token')}`
+          }
+        });
+
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || 'Помилка видалення кав\'ярні');
+        }
+
+        showNotification('Кав\'ярню успішно видалено');
+
+        // Оновлення списку кав'ярень
+        await fetchCoffeeShops();
+        await fetchOrders(); // оновлення замовлень, оскільки замовлення для видаленої кав'ярні видаляються
+
+        // Оновлення відповідної сторінки
+        if (currentPage === 'admin') {
+          renderCoffeeShopsAdminTable();
+          renderOrdersAdminTable();
+        } else if (currentPage === 'manager') {
+          renderManagerPage(document.getElementById('content'));
+        } else if (currentPage === 'map') {
+          renderMapPage(document.getElementById('content'));
+        }
+      } catch (error) {
+        console.error('Помилка:', error);
+        showNotification(error.message, 'error');
+      }
+    };
+
+    // Функція для перегляду деталей замовлення
+    window.viewOrder = async function(orderId) {
+      // Створення модального вікна динамічно, якщо його ще немає
+      let modalElement = document.getElementById('view-order-modal');
+
+      if (!modalElement) {
+        modalElement = document.createElement('div');
+        modalElement.id = 'view-order-modal';
+        modalElement.className = 'modal';
+
+        modalElement.innerHTML = `
+          <div class="modal-content">
+            <span class="close">&times;</span>
+            <h2>Деталі замовлення</h2>
+            <div id="order-details-content"></div>
+          </div>
+        `;
+
+        document.body.appendChild(modalElement);
+
+        // Додавання обробників подій
+        modalElement.querySelector('.close').addEventListener('click', () => {
+          modalElement.style.display = 'none';
+        });
+      }
+
+      // Знаходимо замовлення
+      const order = orders.find(o => o.id === orderId);
+
+      if (!order) {
+        showNotification('Замовлення не знайдено', 'error');
+        return;
+      }
+
+      // Заповнення деталями замовлення
+      const detailsContent = document.getElementById('order-details-content');
+      detailsContent.innerHTML = `
+        <div class="order-details-view">
+          <p><strong>№ замовлення:</strong> ${order.id}</p>
+          <p><strong>Клієнт:</strong> ${order.username}</p>
+          <p><strong>Кав'ярня:</strong> ${order.coffeeShopName}</p>
+          <p><strong>Дата і час:</strong> ${formatDateTime(order.datetime)}</p>
+          <p><strong>Статус:</strong> <span class="order-status ${order.status}">${STATUS_TRANSLATIONS[order.status]}</span></p>
+          <p><strong>Створено:</strong> ${formatDateTime(order.createdAt)}</p>
+          ${order.updatedAt !== order.createdAt ? `<p><strong>Оновлено:</strong> ${formatDateTime(order.updatedAt)}</p>` : ''}
+
+          <h3>Товари:</h3>
+          <table class="order-items-table">
+            <thead>
+              <tr>
+                <th>Товар</th>
+                <th>Кількість</th>
+                <th>Ціна</th>
+                <th>Сума</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${order.items.map(item => `
+                <tr>
+                  <td>${item.productName}</td>
+                  <td>${item.quantity}</td>
+                  <td>${item.price} грн</td>
+                  <td>${item.price * item.quantity} грн</td>
+                </tr>
+              `).join('')}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th colspan="3">Загальна сума:</th>
+                <th>${calculateOrderTotal(order)} грн</th>
+              </tr>
+            </tfoot>
+          </table>
+
+          ${(currentUser.role === ROLES.ADMIN || currentUser.role === ROLES.MANAGER) ? `
+            <div class="order-actions">
+              <h3>Змінити статус:</h3>
+              <div class="status-buttons">
+                <button class="status-btn new ${order.status === 'new' ? 'active' : ''}"
+                  onclick="updateOrderStatus(${order.id}, 'new')"
+                  ${order.status === 'new' ? 'disabled' : ''}>Нове</button>
+                <button class="status-btn confirmed ${order.status === 'confirmed' ? 'active' : ''}"
+                  onclick="updateOrderStatus(${order.id}, 'confirmed')"
+                  ${order.status === 'confirmed' ? 'disabled' : ''}>Підтверджено</button>
+                <button class="status-btn ready ${order.status === 'ready' ? 'active' : ''}"
+                  onclick="updateOrderStatus(${order.id}, 'ready')"
+                  ${order.status === 'ready' ? 'disabled' : ''}>Готове</button>
+                <button class="status-btn completed ${order.status === 'completed' ? 'active' : ''}"
+                  onclick="updateOrderStatus(${order.id}, 'completed')"
+                  ${order.status === 'completed' ? 'disabled' : ''}>Виконано</button>
+                <button class="status-btn cancelled ${order.status === 'cancelled' ? 'active' : ''}"
+                  onclick="updateOrderStatus(${order.id}, 'cancelled')"
+                  ${order.status === 'cancelled' ? 'disabled' : ''}>Скасовано</button>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+
+      modalElement.style.display = 'block';
+    };
+    </script>
+</body>
+</html>
